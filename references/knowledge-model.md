@@ -163,6 +163,8 @@ Compute impact in three stages:
 2. Traverse typed relations from directly matched artifacts. Include the relation path in the report.
 3. Ask the agent to inspect low-confidence semantic candidates that lack explicit edges.
 
+In a change assessment, `edit_candidates` includes direct and propagated matches with their reasons. Completed, superseded, retired, rejected and done artifacts and the OpenSpec change archive supply `historical_context`. The editing graph excludes these nodes even when an older record links two current documents. The full graph remains available in `affected_documents` and to readiness checks. A change matched solely by historical records is included in `unmapped_changed_files`. Unlinked active system documents and product specs without declared sources are advisory `semantic_candidates` when a delta exists. Compare the diff with the claims before editing any candidate.
+
 Block `check` for unsafe paths, broken local links, missing relationship targets, and unresolved lifecycle evidence. Report a declared `sources` pattern that currently matches nothing as a freshness warning because the source may be generated, optional, or temporarily absent. Keep semantic candidates advisory until confirmed. An impacted artifact requires review, not necessarily a content change.
 
 ## Completion Gate

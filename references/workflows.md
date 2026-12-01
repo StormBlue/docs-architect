@@ -23,7 +23,7 @@ Use this reference to select and execute one primary operating mode. Keep every 
 
 ## Common Preflight
 
-Before all modes:
+For a repository-wide operation, establish its scope:
 
 1. Resolve the target repository root and all applicable agent instructions.
 2. Inspect `git status --short` and note pre-existing changes. Preserve unrelated work and work with overlapping edits.
@@ -102,22 +102,9 @@ Use `clarifying` when material questions are explicitly identified. Move to `acc
 
 ## Sync
 
-Make incremental synchronization the default ongoing workflow.
+Follow [Everyday changes](../SKILL.md#everyday-changes). Use the diff or the stated behavior change to locate the current document. Keep its voice, update the affected statement, and verify it. When another workflow owns delivery, reuse its acceptance and evidence. Return the documentation disposition to the owner.
 
-1. Run the common preflight.
-2. Identify changed paths from explicit input or Git. Include changed requirements and decisions even when source code is unchanged.
-3. Run three-stage impact analysis:
-   1. Match paths against declared `sources`, affected paths, and configured globs.
-   2. Traverse typed relations to connected requirements, specs, decisions, plans, system docs, and evidence.
-   3. Review low-confidence semantic candidates using the actual diff and document contents.
-4. Confirm which documented claims changed. A touched source file alone does not prove that every linked document needs edits.
-5. Update only affected sections, metadata, relations, and verification anchors. Preserve document voice and unrelated user edits.
-6. Advance requirement or plan state only when observed evidence supports the transition. Never infer approval or completion from code existence.
-7. When no durable documented truth changed, record or report a scoped no-document-change disposition with a concrete reason. Do not touch documents just to produce a diff.
-8. Reconcile thin adapters only when commands, constraints, or discovery paths changed.
-9. Run `check`, preview `index`, write it only when expected, re-run `check`, and inspect the diff.
-
-A second `sync` with identical user context, Git state, and evidence must produce no material diff. Do not refresh `verified_at` unless verification was actually rerun against the recorded revision.
+A repeated sync with unchanged inputs produces no material diff. Keep verification dates unless verification was rerun. A full audit, index publication and strict close each have their own trigger.
 
 ## Check
 
@@ -172,6 +159,7 @@ Resolve the bundled script path from the active Skill. Do not assume it is copie
 ```text
 python "<skill-root>/scripts/docs_guard.py" --root "<target>" init
 python "<skill-root>/scripts/docs_guard.py" --root "<target>" check [--json]
+python "<skill-root>/scripts/docs_guard.py" --root "<target>" assess [--base <git-ref>] [--changed <path> ...] [--json]
 python "<skill-root>/scripts/docs_guard.py" --root "<target>" impact [--base <git-ref>] [--changed <path> ...] [--json]
 python "<skill-root>/scripts/docs_guard.py" --root "<target>" index [--json]
 python "<skill-root>/scripts/docs_guard.py" --root "<target>" index --write
@@ -192,4 +180,4 @@ Use `index` without `--write` for audit, check, impact review, and pre-mutation 
 
 ## Result Contract
 
-Always state the selected mode, scope, files changed, requirement transitions, validation outcome, advisory candidates, unresolved questions, and no-change reason when applicable. In `audit` and `check`, state explicitly that no files were changed.
+Report the outcome and the evidence observed. Add changed paths, unresolved findings or a lifecycle transition when they matter to the reader. For an audit, identify the inspected scope and distinguish errors from advisory findings. For a no-op sync, a brief reason is sufficient.

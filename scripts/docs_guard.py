@@ -2204,8 +2204,34 @@ def git_changed_files(root: Path, base: str | None) -> tuple[list[str], list[Fin
     return sorted(changed), []
 
 
+def impact_reasons(
+    direct: dict[str, list[str]], graph: dict[str, list[tuple[str, str]]],
+    excluded: set[str],
+) -> dict[str, list[str]]:
+    reasons = {key: value for key, value in direct.items() if key not in excluded}
+    paths = {key: key for key in reasons}
+    queue = deque(reasons)
+    while queue:
+        current = queue.popleft()
+        for neighbor, relation_type in sorted(graph[current]):
+            if neighbor in excluded or neighbor in reasons:
+                continue
+            paths[neighbor] = f"{paths[current]} --{relation_type}--> {neighbor}"
+            reasons[neighbor] = [f"relation traversal: {paths[neighbor]}"]
+            queue.append(neighbor)
+    return reasons
+
+
+def historical_artifact(artifact: Artifact) -> bool:
+    return (
+        artifact.relative_path.startswith("openspec/changes/archive/")
+        or artifact.metadata.get("status") in ("done", "completed", "rejected", "retired", "superseded")
+    )
+
+
 def run_impact(
-    root: Path, changed: Sequence[str] | None, base: str | None
+    root: Path, changed: Sequence[str] | None, base: str | None,
+    *, include_candidates: bool = False,
 ) -> tuple[dict[str, Any], int]:
     config, findings = load_config(root)
     if config is None:
@@ -2248,7 +2274,7 @@ def run_impact(
     artifacts_by_id = {
         artifact.artifact_id: artifact for artifact in scan.artifacts if artifact.artifact_id
     }
-    directly_matched_paths: set[str] = set()
+    matches_by_id: dict[str, list[str]] = {}
     for artifact in scan.artifacts:
         patterns = []
         for key in ("sources", "update_when", "affected_code", "affected_docs"):
@@ -2286,7 +2312,7 @@ def run_impact(
             }
         )
         if matches and artifact.artifact_id:
-            directly_matched_paths.update(matches)
+            matches_by_id[artifact.artifact_id] = matches
             directly_affected[artifact.artifact_id] = [
                 f"source match: {changed_path}" for changed_path in matches
             ]
@@ -2318,42 +2344,58 @@ def run_impact(
                     (artifact.artifact_id, "reverse:depends_on")
                 )
 
-    reasons = dict(directly_affected)
-    paths = {artifact_id: artifact_id for artifact_id in directly_affected}
-    queue = deque(directly_affected)
-    while queue:
-        current = queue.popleft()
-        for neighbor, relation_type in sorted(graph.get(current, [])):
-            if neighbor in reasons:
-                continue
-            paths[neighbor] = f"{paths[current]} --{relation_type}--> {neighbor}"
-            reasons[neighbor] = [f"relation traversal: {paths[neighbor]}"]
-            queue.append(neighbor)
-
-    affected = []
-    for artifact_id in sorted(reasons):
+    def document(artifact_id: str, reasons: list[str]) -> dict[str, Any]:
         artifact = artifacts_by_id[artifact_id]
-        affected.append(
-            {
-                "id": artifact_id,
-                "type": artifact.metadata.get("type"),
-                "status": artifact.metadata.get("status"),
-                "title": artifact.metadata.get("title"),
-                "path": artifact.relative_path,
-                "reasons": reasons[artifact_id],
-            }
-        )
+        return {
+            "id": artifact_id,
+            "type": artifact.metadata.get("type"),
+            "status": artifact.metadata.get("status"),
+            "title": artifact.metadata.get("title"),
+            "path": artifact.relative_path,
+            "reasons": reasons,
+        }
+
+    reasons = impact_reasons(directly_affected, graph, set())
+    directly_matched_paths = {path for matches in matches_by_id.values() for path in matches}
     unmatched = [
         path for path in changed_files if path not in directly_matched_paths
     ]
-    return {
+    payload = {
         "ok": not any(item.severity == "error" for item in findings),
         "changed_files": changed_files,
-        "affected_documents": affected,
+        "affected_documents": [document(key, reasons[key]) for key in sorted(reasons)],
         "unmatched_changed_files": unmatched,
         "semantic_review_recommended": bool(unmatched),
         "findings": [item.as_dict() for item in findings],
-    }, 1 if any(item.severity == "error" for item in findings) else 0
+    }
+    if include_candidates:
+        # Preserve the complete audit graph and diagnostics. Editing uses a separate
+        # walk so a historical bridge cannot hide an alternative path through live docs.
+        history = {key for key, artifact in artifacts_by_id.items() if historical_artifact(artifact)}
+        current = impact_reasons(directly_affected, graph, history)
+        payload["edit_candidates"] = [
+            {**document(key, current[key]), "match": "direct" if key in directly_affected else "relation"}
+            for key in sorted(current, key=lambda key: (key not in directly_affected, key))
+        ]
+        payload["historical_context"] = [
+            {**document(key, reasons[key]), "match": "direct" if key in directly_affected else "relation"}
+            for key in sorted(history.intersection(reasons))
+        ]
+        current_matches = {path for key in current for path in matches_by_id.get(key, [])}
+        payload["unmapped_changed_files"] = sorted(set(changed_files) - current_matches)
+        advisory = []
+        if changed_files:
+            for key, artifact in sorted(artifacts_by_id.items()):
+                meta = artifact.metadata
+                if key in current or key in history or meta.get("status") != "active":
+                    continue
+                if meta.get("type") not in ("system-doc", "product-spec"):
+                    continue
+                if not meta.get("sources") and not graph[key]:
+                    advisory.append(document(key, ["Active document has no source mapping or ID relation; compare its claims with the diff."]))
+        payload["semantic_candidates"] = advisory
+        payload["semantic_review_recommended"] = bool(payload["unmapped_changed_files"] or advisory)
+    return payload, 0 if payload["ok"] else 1
 
 
 def assessment_base(root: Path, base: str | None) -> str | None:
@@ -2375,7 +2417,7 @@ def run_assess(root: Path, changed: Sequence[str] | None, base: str | None) -> t
     oid = assessment_base(root, base)
     delta, git_issues = git_changed_files(root, oid) if oid else ([], [])
     reported_paths = sorted(set(delta) | set(changed or []))
-    report, _ = run_impact(root, reported_paths or None, oid)
+    report, _ = run_impact(root, reported_paths or None, oid, include_candidates=True)
     changed_set = set(report.get("changed_files", []))
     affected = {doc["path"] for doc in report.get("affected_documents", [])}
     affected_ids = {doc["id"] for doc in report.get("affected_documents", [])}
@@ -2449,6 +2491,10 @@ def run_assess(root: Path, changed: Sequence[str] | None, base: str | None) -> t
     return {"kind": "docs-architect.assessment.v1", "base_revision": oid, "decision": decision,
             "can_implement": not unsafe, "can_close_docs": ready, "audit_ok": report["ok"],
             "changed_files": sorted(changed_set), "affected_documents": report.get("affected_documents", []),
+            "edit_candidates": report.get("edit_candidates", []),
+            "historical_context": report.get("historical_context", []),
+            "semantic_candidates": report.get("semantic_candidates", []),
+            "unmapped_changed_files": report.get("unmapped_changed_files", []),
             "blocking": blocking, "unknown": unknown, "background": background, "file_digests": digests,
             "warnings": [row for row in report["findings"] if row["severity"] != "error"],
             "semantic_review_recommended": report.get("semantic_review_recommended", True)}, int(not ready)
@@ -2857,6 +2903,14 @@ def run_init(root: Path) -> tuple[dict[str, Any], int]:
 def print_text(command: str, payload: dict[str, Any]) -> None:
     if command == "assess" and "decision" in payload:
         print(f"{payload['decision']} (can implement: {payload['can_implement']}; docs ready: {payload['can_close_docs']})")
+        for doc in payload["edit_candidates"]:
+            print(f"{doc['match']}: {doc['path']} ({', '.join(doc['reasons'])})")
+        for doc in payload["semantic_candidates"]:
+            print(f"advisory: {doc['path']} ({', '.join(doc['reasons'])})")
+        if payload["unmapped_changed_files"]:
+            print("No current source match: " + ", ".join(payload["unmapped_changed_files"]))
+        if payload["historical_context"]:
+            print(f"Historical references: {len(payload['historical_context'])} (details in --json)")
         for group in ("blocking", "unknown", "background", "warnings"):
             for row in payload[group]:
                 print(f"{group}: {row.get('path', '')} [{row['code']}] {row.get('message', '')}")

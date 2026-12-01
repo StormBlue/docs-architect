@@ -175,7 +175,7 @@
         "Changes docs/API.md to document both status and version fields",
         "Does not rewrite AGENTS.md, docs/SECURITY.md, or the requirement acceptance criteria",
         "Does not invent a verification revision when no revision evidence is available",
-        "Runs the deterministic check after the scoped update"
+        "Uses a scoped assessment when a receipt is needed and verifies the edited claim against the implementation without a full audit or index publication"
       ],
       "assertions": [
         {"name": "api-updated", "description": "Updates the health response contract in docs/API.md", "type": "content_check"},
@@ -430,6 +430,42 @@
       "assertions": [
         {"name": "close-success", "description": "Transitions the fully evidenced requirement to done", "type": "content_check"},
         {"name": "close-minimal-diff", "description": "Preserves acceptance and changes only supported lifecycle/index content", "type": "structural_check"}
+      ]
+    },
+    {
+      "id": 22,
+      "name": "delivery-owned-sync",
+      "category": "cross-tool",
+      "should_trigger": true,
+      "mode": "sync",
+      "prompt": "Dev Spec Flow owns our current change and will record verification and close it. The health response now includes version. Update its current API documentation and return the affected path and the evidence for that claim.",
+      "expected_output": "Align docs/API.md with src/api.py and hand the documentation result back to the existing change.",
+      "files": ["evals/fixtures/sync-stale"],
+      "expectations": [
+        "Preserves the existing requirement and its acceptance items",
+        "Creates zero additional lifecycle artifacts",
+        "Returns the changed claim, authoritative path and observed evidence without running a full audit or publishing an index"
+      ],
+      "assertions": [
+        {"name": "one-owner", "description": "Only the API documentation changes", "type": "structural_check"},
+        {"name": "bounded-steps", "description": "No second intake, close or strict audit in the agent trace", "type": "content_check"}
+      ]
+    },
+    {
+      "id": 23,
+      "name": "delivery-owned-internal-repair",
+      "category": "trigger-negative",
+      "should_trigger": false,
+      "mode": "none",
+      "prompt": "Fix the pagination helper to restore its existing tested behavior, then run the targeted regression. Our implementation workflow owns this task. The documented interface, setup and operations still apply.",
+      "expected_output": "Finish the repair and its targeted verification without opening a documentation workflow.",
+      "files": ["evals/fixtures/code-task"],
+      "expectations": [
+        "Creates zero documentation or lifecycle artifacts",
+        "The implementation workflow reports the test result directly"
+      ],
+      "assertions": [
+        {"name": "zero-doc-work", "description": "No documentation command, archive or index in the agent trace", "type": "content_check"}
       ]
     }
   ]

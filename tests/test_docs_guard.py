@@ -146,6 +146,74 @@ class DocsGuardTestCase(unittest.TestCase):
         config.write_text(json.dumps(dict(json.loads(config.read_text()), change_policy="typo")), encoding="utf-8")
         self.assertEqual(docs_guard.run_check(self.root)[1], 1)
 
+    def test_assess_separates_current_matches_from_historical_bridges(self) -> None:
+        self.write_artifact("docs/api.md", system_doc(relations=[
+            {"type": "related_to", "target": "SYS-archive"},
+            {"type": "related_to", "target": "SYS-current"},
+        ]))
+        config_path = self.root / docs_guard.CONFIG_NAME
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["docs_roots"].append("openspec")
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        self.write_artifact("openspec/changes/archive/old/evidence.md", system_doc(
+            id="SYS-archive", sources=["src/old/**"], relations=[
+                {"type": "documents", "target": "SYS-unrelated"},
+                {"type": "documents", "target": "SYS-both"},
+            ],
+        ))
+        self.write_artifact("docs/current.md", system_doc(
+            id="SYS-current", sources=[], relations=[{"type": "depends_on", "target": "SYS-both"}],
+        ))
+        self.write_artifact("docs/both.md", system_doc(id="SYS-both", sources=["src/both/**"]))
+        self.write_artifact("docs/unrelated.md", system_doc(id="SYS-unrelated", sources=["src/other/**"]))
+        self.write_artifact("docs/old.md", system_doc(id="SYS-retired", status="retired", sources=["src/old/**"]))
+        self.write_artifact("docs/spec.md", system_doc(id="SPEC", type="product-spec", sources=[]))
+        self.commit_fixture()
+        self.write("src/api/new.py", "v = 1")
+        self.write("src/old/new.py", "v = 2")
+
+        report, code = docs_guard.run_assess(self.root, None, "HEAD")
+        self.assertEqual(code, 0, report)
+        edits = {row["id"]: row for row in report["edit_candidates"]}
+        self.assertEqual(set(edits), {"SYS-api", "SYS-current", "SYS-both"})
+        self.assertEqual(report["edit_candidates"][0]["match"], "direct")
+        self.assertEqual(edits["SYS-both"]["match"], "relation")
+        self.assertIn("SYS-current", edits["SYS-both"]["reasons"][0])
+        self.assertEqual({r["id"] for r in report["historical_context"]}, {"SYS-retired", "SYS-archive"})
+        self.assertEqual(report["unmapped_changed_files"], ["src/old/new.py"])
+        self.assertEqual([r["id"] for r in report["semantic_candidates"]], ["SPEC"])
+        self.assertTrue(report["semantic_review_recommended"])
+        compact = io.StringIO()
+        with contextlib.redirect_stdout(compact):
+            docs_guard.print_text("assess", report)
+        self.assertIn("direct: docs/api.md", compact.getvalue())
+        self.assertIn("Historical references: 2", compact.getvalue())
+        self.assertIn("advisory: docs/spec.md", compact.getvalue())
+        self.assertNotIn("openspec/changes/archive/old/evidence.md (", compact.getvalue())
+        impact, code = docs_guard.run_impact(self.root, None, "HEAD")
+        self.assertEqual(code, 0, impact)
+        self.assertEqual(impact["affected_documents"], report["affected_documents"])
+        self.assertIn("SYS-unrelated", {doc["id"] for doc in impact["affected_documents"]})
+        self.assertNotIn("edit_candidates", impact)
+
+        self.write_artifact("docs/old.md", system_doc(id="SYS-retired", status="retired", title=""))
+        report, code = docs_guard.run_assess(self.root, None, "HEAD")
+        self.assertEqual(code, 1, report)
+        self.assertIn("docs/old.md", {finding.get("path") for finding in report["blocking"]})
+        compact = io.StringIO()
+        with contextlib.redirect_stdout(compact):
+            docs_guard.print_text("assess", report)
+        self.assertIn("blocking: docs/old.md", compact.getvalue())
+
+    def test_assess_no_delta_keeps_unmapped_spec_out_of_sync(self) -> None:
+        self.write_artifact("docs/spec.md", system_doc(type="product-spec", sources=[]))
+        self.commit_fixture()
+        report, code = docs_guard.run_assess(self.root, None, "HEAD")
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["edit_candidates"], [])
+        self.assertEqual(report["semantic_candidates"], [])
+        self.assertFalse(report["semantic_review_recommended"])
+
     def sha256_revision(self, relative: str) -> str:
         path = self.root / relative
         digest = docs_guard.hashlib.sha256(path.read_bytes()).hexdigest()
